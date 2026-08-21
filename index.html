@@ -10,15 +10,24 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8D%9A%3C/text%3E%3C/svg%3E" />
 <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%23F3F1E6'/%3E%3Ctext x='50' y='68' font-size='60' text-anchor='middle'%3E%F0%9F%8D%9A%3C/text%3E%3C/svg%3E" />
 <title>ものさし</title>
-<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js" onerror="document.getElementById('error-box').style.display='block';document.getElementById('error-box').textContent='Reactの読み込みに失敗しました（通信環境をご確認ください）'"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" onerror="document.getElementById('error-box').style.display='block';document.getElementById('error-box').textContent='ReactDOMの読み込みに失敗しました（通信環境をご確認ください）'"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js" onerror="document.getElementById('error-box').style.display='block';document.getElementById('error-box').textContent='Babelの読み込みに失敗しました（通信環境をご確認ください）'"></script>
 <style>
   html, body { margin: 0; padding: 0; }
+  #error-box { display:none; font-family: system-ui, sans-serif; background:#fee; color:#900; padding:16px; white-space:pre-wrap; font-size:13px; line-height:1.6; }
 </style>
 </head>
 <body>
-<div id="root"></div>
+<div id="error-box"></div>
+<div id="root">読み込み中…</div>
+<script>
+  window.addEventListener("error", function (e) {
+    var box = document.getElementById("error-box");
+    box.style.display = "block";
+    box.textContent = "エラーが発生しました:\n" + e.message + "\n(" + (e.filename || "") + " line " + e.lineno + ")";
+  });
+</script>
 <script type="text/babel">
 const { useState, useEffect, useRef, useCallback } = React;
 
@@ -92,4 +101,849 @@ function pad(n) {
   return String(n).padStart(2, "0");
 }
 function dateKey(d) {
-  return `${d.getFullYear()}-${pad(d.getMonth() +
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+function dateLabel(d, todayKey) {
+  const w = ["日", "月", "火", "水", "木", "金", "土"][d.getDay()];
+  const base = `${d.getMonth() + 1}月${d.getDate()}日(${w})`;
+  return dateKey(d) === todayKey ? `今日・${base}` : base;
+}
+function addDays(d, n) {
+  const nd = new Date(d);
+  nd.setDate(nd.getDate() + n);
+  return nd;
+}
+function uid() {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function SetupNotice() {
+  return (
+    <div style={{
+      minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center",
+      fontFamily: "system-ui, sans-serif", background: "#F3F1E6", padding: 24, textAlign: "center"
+    }}>
+      <div style={{ maxWidth: 360 }}>
+        <div style={{ fontSize: 40, marginBottom: 12 }}>🍚</div>
+        <div style={{ fontWeight: 700, fontSize: 18, marginBottom: 10 }}>設定がまだ完了していません</div>
+        <div style={{ fontSize: 14, color: "#77705F", lineHeight: 1.7 }}>
+          URLの設定を確認してください。
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MealTracker() {
+  const today = new Date();
+  const todayKey = dateKey(today);
+
+  const [viewDate, setViewDate] = useState(today);
+  const viewKey = dateKey(viewDate);
+
+  const [goal, setGoal] = useState(1800);
+  const [goalReady, setGoalReady] = useState(false);
+
+  const [entries, setEntries] = useState([]);
+  const [mealsLoading, setMealsLoading] = useState(true);
+
+  const [yesterdayEntries, setYesterdayEntries] = useState([]);
+  const [copyModalOpen, setCopyModalOpen] = useState(false);
+  const [selectedCopyIds, setSelectedCopyIds] = useState([]);
+
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [addStep, setAddStep] = useState("categories");
+  const [selectedCat, setSelectedCat] = useState(null);
+  const [otherName, setOtherName] = useState("");
+  const [otherKcal, setOtherKcal] = useState(null);
+
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [goalDraft, setGoalDraft] = useState("1800");
+
+  const [toast, setToast] = useState(null);
+  const toastTimer = useRef(null);
+
+  const showToast = useCallback((msg) => {
+    setToast(msg);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 2200);
+  }, []);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await storage.get("settings");
+        const g = res ? JSON.parse(res.value)?.goal : null;
+        if (g && Number.isFinite(g)) {
+          setGoal(g);
+          setGoalDraft(String(g));
+        }
+      } catch (e) {
+      } finally {
+        setGoalReady(true);
+      }
+    })();
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setMealsLoading(true);
+    (async () => {
+      try {
+        const res = await storage.get(`meals:${viewKey}`);
+        if (!cancelled) setEntries(res ? JSON.parse(res.value) : []);
+
+        const prevKey = dateKey(addDays(viewDate, -1));
+        const yRes = await storage.get(`meals:${prevKey}`);
+        if (!cancelled) {
+          const yData = yRes ? JSON.parse(yRes.value) : [];
+          setYesterdayEntries(yData);
+          setSelectedCopyIds(yData.map((e) => e.id));
+        }
+      } catch (e) {
+        if (!cancelled) {
+          setEntries([]);
+          setYesterdayEntries([]);
+        }
+      } finally {
+        if (!cancelled) setMealsLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [viewKey, viewDate]);
+
+  useEffect(() => {
+    if (mealsLoading) return;
+    (async () => {
+      try {
+        await storage.set(`meals:${viewKey}`, JSON.stringify(entries));
+      } catch (e) {
+      }
+    })();
+  }, [entries, viewKey, mealsLoading]);
+
+  const closeSheet = () => {
+    setSheetOpen(false);
+    setTimeout(() => {
+      setAddStep("categories");
+      setSelectedCat(null);
+      setOtherName("");
+      setOtherKcal(null);
+    }, 200);
+  };
+
+  const nowLabel = () => {
+    const n = new Date();
+    return `${pad(n.getHours())}:${pad(n.getMinutes())}`;
+  };
+
+  const addCategoryEntry = (cat, size) => {
+    const kcal = cat.kcal[size];
+    const entry = {
+      id: uid(),
+      icon: cat.icon,
+      name: cat.label,
+      size,
+      kcal,
+      amount: cat.amount[size],
+      unit: cat.unit,
+      time: nowLabel(),
+      ts: Date.now(),
+    };
+    setEntries((prev) => [...prev, entry]);
+    showToast(`${cat.icon} ${cat.label}（${SIZE_LABEL[size]}）を記録しました`);
+    closeSheet();
+  };
+
+  const addDrinkEntry = (drink) => {
+    const entry = {
+      id: uid(),
+      icon: drink.icon,
+      name: drink.label,
+      size: null,
+      kcal: drink.kcal,
+      time: nowLabel(),
+      ts: Date.now(),
+    };
+    setEntries((prev) => [...prev, entry]);
+    showToast(`${drink.icon} ${drink.label}を記録しました`);
+    closeSheet();
+  };
+
+  const addQuickEntry = (item) => {
+    const entry = {
+      id: uid(),
+      icon: item.icon,
+      name: item.label,
+      size: null,
+      kcal: item.kcal,
+      time: nowLabel(),
+      ts: Date.now(),
+    };
+    setEntries((prev) => [...prev, entry]);
+    showToast(`${item.icon} ${item.label}を記録しました`);
+    closeSheet();
+  };
+
+  const addOtherEntry = () => {
+    if (!otherKcal) return;
+    const entry = {
+      id: uid(),
+      icon: "🍽️",
+      name: otherName.trim() || "その他",
+      size: null,
+      kcal: Number(otherKcal),
+      time: nowLabel(),
+      ts: Date.now(),
+    };
+    setEntries((prev) => [...prev, entry]);
+    showToast(`記録しました`);
+    closeSheet();
+  };
+
+  const executeCopyYesterday = () => {
+    const itemsToCopy = yesterdayEntries.filter((e) => selectedCopyIds.includes(e.id));
+    if (itemsToCopy.length === 0) return;
+
+    const baseTime = Date.now();
+    const newEntries = itemsToCopy.map((item, index) => ({
+      ...item,
+      id: uid(),
+      ts: baseTime + index * 10,
+    }));
+
+    setEntries((prev) => [...prev, ...newEntries]);
+    showToast(`${newEntries.length}件の記録をコピーしました`);
+    setCopyModalOpen(false);
+  };
+
+  const toggleCopySelect = (id) => {
+    setSelectedCopyIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const deleteEntry = (id) => setEntries((prev) => prev.filter((e) => e.id !== id));
+
+  const saveGoal = async () => {
+    const g = Math.max(200, parseInt(goalDraft, 10) || goal);
+    setGoal(g);
+    setSettingsOpen(false);
+    try {
+      await storage.set("settings", JSON.stringify({ goal: g }));
+    } catch (e) {
+    }
+  };
+
+  const total = entries.reduce((s, e) => s + e.kcal, 0);
+  const scaleMax = Math.max(Math.ceil((goal * 1.25) / 100) * 100, Math.ceil((total * 1.05) / 100) * 100, 400);
+  const fillPct = Math.min(total / scaleMax, 1) * 100;
+  const goalPct = Math.min(goal / scaleMax, 1) * 100;
+  const ratio = goal > 0 ? total / goal : 0;
+  const status =
+    ratio <= 0.9
+      ? { label: "順調", cls: "ok" }
+      : ratio <= 1.05
+      ? { label: "いいペース", cls: "warn" }
+      : { label: "オーバー気味", cls: "over" };
+
+  const sortedEntries = [...entries].sort((a, b) => a.ts - b.ts);
+  const isFuture = dateKey(viewDate) > todayKey;
+  const isToday = viewKey === todayKey;
+
+  const majorTicks = [0, 0.25, 0.5, 0.75, 1];
+  const minorTicks = Array.from({ length: 21 }, (_, i) => i * 5);
+
+  return (
+    <div className="meal-app">
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=JetBrains+Mono:wght@500;700&family=Inter:wght@400;500;600;700&display=swap');
+
+        .meal-app {
+          --bg: #F3F1E6;
+          --surface: #FBFAF4;
+          --ink: #2A2721;
+          --ink-soft: #77705F;
+          --line: #DBD3BE;
+          --ok: #4C6B4F;
+          --ok-bg: #E4EAE1;
+          --warn: #B07C33;
+          --warn-bg: #F1E4C9;
+          --over: #A6432F;
+          --over-bg: #F3DED7;
+          --accent: #4C5B7A;
+          --accent-bg: #E3E6EE;
+          --font-display: 'Fraunces', serif;
+          --font-mono: 'JetBrains Mono', monospace;
+          --font-body: 'Inter', system-ui, sans-serif;
+
+          min-height: 100vh;
+          background: var(--bg);
+          background-image: radial-gradient(circle at 1px 1px, rgba(42,39,33,0.05) 1px, transparent 0);
+          background-size: 18px 18px;
+          color: var(--ink);
+          font-family: var(--font-body);
+          display: flex;
+          justify-content: center;
+          box-sizing: border-box;
+          padding: 0 0 40px;
+        }
+        .meal-app *, .meal-app *::before, .meal-app *::after { box-sizing: border-box; }
+        .meal-app :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+        .shell { width: 100%; max-width: 480px; padding: 22px 18px 100px; position: relative; }
+
+        .topbar { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 18px; }
+        .brand h1 { font-family: var(--font-display); font-weight: 700; font-size: 30px; margin: 0; letter-spacing: 0.02em; }
+        .brand p { margin: 4px 0 0; font-size: 12.5px; color: var(--ink-soft); }
+        .top-actions { display: flex; gap: 8px; }
+        .icon-btn {
+          width: 38px; height: 38px; border-radius: 10px; border: 1px solid var(--line);
+          background: var(--surface); display: flex; align-items: center; justify-content: center;
+          color: var(--ink-soft); cursor: pointer; transition: all 150ms ease;
+        }
+        .icon-btn:hover { color: var(--ink); border-color: var(--ink-soft); }
+
+        .date-nav { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 16px; }
+        .date-nav button { background: none; border: none; color: var(--ink-soft); cursor: pointer; padding: 6px; border-radius: 8px; }
+        .date-nav button:disabled { opacity: 0.3; cursor: default; }
+        .date-nav button:not(:disabled):hover { color: var(--ink); background: var(--surface); }
+        .date-label-btn {
+          background: var(--surface); border: 1px solid var(--line); border-radius: 20px;
+          padding: 5px 14px; font-size: 13.5px; font-weight: 600; color: var(--ink);
+          cursor: pointer; display: flex; align-items: center; gap: 6px;
+        }
+        .date-label-btn:hover { border-color: var(--ink-soft); }
+
+        .gauge-card {
+          background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
+          padding: 20px 18px 16px; margin-bottom: 18px;
+          box-shadow: 0 1px 0 rgba(42,39,33,0.04);
+        }
+        .gauge-top { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 14px; }
+        .gauge-total { font-family: var(--font-mono); font-weight: 700; font-size: 32px; }
+        .gauge-goal { font-family: var(--font-mono); font-size: 14px; color: var(--ink-soft); }
+        .status-pill {
+          font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px;
+          display: inline-block;
+        }
+        .status-pill.ok { background: var(--ok-bg); color: var(--ok); }
+        .status-pill.warn { background: var(--warn-bg); color: var(--warn); }
+        .status-pill.over { background: var(--over-bg); color: var(--over); }
+
+        .ruler { position: relative; height: 34px; margin: 10px 2px 6px; }
+        .ruler-track {
+          position: absolute; left: 0; right: 0; top: 12px; height: 10px;
+          background: repeating-linear-gradient(90deg, var(--line), var(--line) 1px, transparent 1px, transparent 6px);
+          border: 1px solid var(--line); border-radius: 3px; overflow: hidden;
+        }
+        .ruler-fill {
+          position: absolute; top: 0; left: 0; bottom: 0; border-radius: 2px;
+          transition: width 500ms cubic-bezier(.22,.61,.36,1), background-color 400ms ease;
+        }
+        .ruler-fill.ok { background: var(--ok); }
+        .ruler-fill.warn { background: var(--warn); }
+        .ruler-fill.over { background: var(--over); }
+        .ruler-ticks { position: absolute; left: 0; right: 0; top: 0; height: 34px; pointer-events: none; }
+        .tick { position: absolute; top: 0; width: 1px; background: var(--ink-soft); opacity: 0.35; }
+        .goal-marker {
+          position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); z-index: 2;
+        }
+        .goal-marker::after {
+          content: '目標'; position: absolute; top: -18px; left: 50%; transform: translateX(-50%);
+          font-size: 10px; color: var(--ink-soft); white-space: nowrap; font-weight: 600;
+        }
+        .scale-labels { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-soft); margin-top: 2px; }
+
+        .copy-banner {
+          background: var(--surface); border: 1px dashed var(--accent); border-radius: 14px;
+          padding: 12px 14px; margin-bottom: 16px; display: flex; align-items: center; justify-content: space-between;
+          gap: 12px; cursor: pointer; transition: background-color 150ms ease;
+        }
+        .copy-banner:hover { background: var(--accent-bg); }
+        .copy-banner-info { display: flex; align-items: center; gap: 10px; }
+        .copy-banner-icon { color: var(--accent); font-size: 18px; }
+        .copy-banner-title { font-size: 13px; font-weight: 600; }
+        .copy-banner-sub { font-size: 11px; color: var(--ink-soft); }
+        .copy-btn-pill {
+          background: var(--accent); color: #fff; font-size: 12px; font-weight: 600;
+          padding: 6px 12px; border-radius: 999px; border: none; flex-shrink: 0;
+        }
+
+        .empty-state {
+          text-align: center; padding: 36px 12px; color: var(--ink-soft); font-size: 13.5px;
+          border: 1px dashed var(--line); border-radius: 14px; background: rgba(255,255,255,0.4);
+          line-height: 1.6;
+        }
+
+        .entry-list { display: flex; flex-direction: column; gap: 10px; }
+        .entry {
+          display: flex; align-items: center; gap: 12px;
+          background: var(--surface); border: 1px solid var(--line); border-left: 3px dashed var(--ink-soft);
+          border-radius: 12px; padding: 11px 12px;
+          transition: transform 150ms ease;
+        }
+        .entry:nth-child(3n) { transform: rotate(-0.4deg); }
+        .entry:nth-child(3n+1) { transform: rotate(0.5deg); }
+        .entry:nth-child(3n+2) { transform: rotate(-0.2deg); }
+        .entry-icon { font-size: 22px; width: 30px; text-align: center; }
+        .entry-mid { flex: 1; min-width: 0; }
+        .entry-name { font-weight: 600; font-size: 14px; }
+        .entry-meta { font-size: 11.5px; color: var(--ink-soft); margin-top: 1px; }
+        .entry-kcal { font-family: var(--font-mono); font-weight: 700; font-size: 15px; white-space: nowrap; }
+        .entry-del {
+          background: none; border: none; color: var(--ink-soft); opacity: 0.5; cursor: pointer;
+          padding: 6px; border-radius: 8px; flex-shrink: 0;
+        }
+        .entry-del:hover { opacity: 1; color: var(--over); background: var(--over-bg); }
+
+        .fab {
+          position: fixed; bottom: 26px; left: 50%; transform: translateX(calc(-50% + 180px));
+          width: 58px; height: 58px; border-radius: 50%; background: var(--accent); color: #fff;
+          border: none; display: flex; align-items: center; justify-content: center; cursor: pointer;
+          box-shadow: 0 8px 20px rgba(76,91,122,0.35); transition: transform 150ms ease, background-color 150ms ease;
+        }
+        .fab:hover { filter: brightness(1.08); transform: translateX(calc(-50% + 180px)) scale(1.04); }
+        @media (max-width: 480px) {
+          .fab { transform: translateX(0); right: 22px; left: auto; }
+          .fab:hover { transform: scale(1.04); }
+        }
+
+        .toast {
+          position: fixed; bottom: 96px; left: 50%; transform: translateX(-50%);
+          background: var(--ink); color: #fff; font-size: 13px; padding: 10px 16px; border-radius: 999px;
+          box-shadow: 0 6px 16px rgba(0,0,0,0.2); white-space: nowrap; max-width: 90vw; overflow: hidden; text-overflow: ellipsis;
+          animation: toast-in 200ms ease; z-index: 10;
+        }
+        @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 6px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+        .backdrop {
+          position: fixed; inset: 0; background: rgba(42,39,33,0.45); display: flex; align-items: flex-end;
+          justify-content: center; z-index: 20;
+        }
+        .backdrop.center { align-items: center; padding: 20px; }
+        .sheet {
+          background: var(--bg); width: 100%; max-width: 480px; border-radius: 20px 20px 0 0;
+          padding: 18px 18px 26px; max-height: 82vh; overflow-y: auto;
+          animation: sheet-up 220ms cubic-bezier(.22,.61,.36,1);
+        }
+        .modal {
+          background: var(--bg); width: 100%; max-width: 400px; border-radius: 18px; padding: 20px;
+          animation: sheet-up 200ms ease; max-height: 85vh; display: flex; flex-direction: column;
+        }
+        @keyframes sheet-up { from { transform: translateY(16px); opacity: 0.6; } to { transform: translateY(0); opacity: 1; } }
+
+        .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+        .sheet-head h2 { font-family: var(--font-display); font-size: 19px; margin: 0; font-weight: 600; }
+        .back-link { background: none; border: none; color: var(--accent); font-size: 13px; font-weight: 600; cursor: pointer; padding: 4px 0; display: flex; align-items: center; gap: 4px; }
+
+        .copy-list { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; overflow-y: auto; max-height: 320px; padding-right: 2px; }
+        .copy-item {
+          display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--line);
+          border-radius: 10px; padding: 10px 12px; cursor: pointer; transition: border-color 150ms ease;
+        }
+        .copy-item.selected { border-color: var(--accent); background: #FAFBFD; }
+        .checkbox {
+          width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid var(--line);
+          display: flex; align-items: center; justify-content: center; background: var(--surface); color: transparent;
+        }
+        .copy-item.selected .checkbox { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+        .cat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+        .cat-btn {
+          background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+          padding: 14px 6px; display: flex; flex-direction: column; align-items: center; gap: 6px;
+          cursor: pointer; font-family: var(--font-body); color: var(--ink); transition: border-color 150ms ease;
+        }
+        .cat-btn:hover { border-color: var(--accent); }
+        .cat-btn .em { font-size: 24px; }
+        .cat-btn .lb { font-size: 11.5px; font-weight: 600; text-align: center; line-height: 1.25; }
+        .cat-btn.other { grid-column: span 3; flex-direction: row; justify-content: center; padding: 12px; }
+        .cat-btn.other .lb { font-size: 13px; }
+
+        .size-row { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+        .size-btn {
+          background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+          padding: 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+          flex-wrap: wrap; cursor: pointer; transition: border-color 150ms ease;
+        }
+        .size-btn:hover { border-color: var(--accent); }
+        .size-btn .sl { font-weight: 700; font-size: 14px; }
+        .size-btn .sk { font-family: var(--font-mono); color: var(--ink-soft); font-size: 13px; white-space: nowrap; }
+        .cat-context { display: flex; align-items: center; gap: 8px; margin: 2px 0 14px; font-size: 13.5px; color: var(--ink-soft); }
+        .cat-context .em { font-size: 20px; }
+
+        .field-label { font-size: 12.5px; font-weight: 600; color: var(--ink-soft); margin: 14px 0 6px; }
+        .text-input {
+          width: 100%; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+          font-family: var(--font-body); font-size: 14px; background: var(--surface); color: var(--ink);
+        }
+        .quick-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+        .quick-pill {
+          display: flex; align-items: center; gap: 6px; background: var(--surface); border: 1px solid var(--line);
+          border-radius: 999px; padding: 8px 12px; cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--ink);
+        }
+        .quick-pill:hover { border-color: var(--accent); }
+        .quick-pill .em { font-size: 15px; }
+        .quick-pill .kc { color: var(--ink-soft); font-family: var(--font-mono); font-weight: 600; font-size: 11px; }
+        .divider { text-align: center; color: var(--ink-soft); font-size: 11px; margin: 16px 0 2px; letter-spacing: 0.02em; }
+
+        .chip-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 4px; }
+        .chip {
+          border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 10px 4px;
+          font-family: var(--font-mono); font-size: 13px; font-weight: 700; cursor: pointer; text-align: center; color: var(--ink);
+        }
+        .chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+        .custom-kcal-input {
+          display: flex; align-items: center; gap: 8px; margin-top: 10px;
+        }
+        .custom-kcal-input input {
+          flex: 1; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px;
+          font-family: var(--font-mono); font-size: 14px; background: var(--surface); color: var(--ink);
+        }
+
+        .primary-btn {
+          width: 100%; background: var(--accent); color: #fff; border: none; border-radius: 12px;
+          padding: 13px; font-weight: 700; font-size: 14.5px; margin-top: 14px; cursor: pointer;
+        }
+        .primary-btn:disabled { opacity: 0.4; cursor: default; }
+
+        .goal-editor { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; }
+        .goal-editor button { width: 38px; height: 38px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); font-size: 18px; cursor: pointer; }
+        .goal-editor input { flex: 1; text-align: center; font-family: var(--font-mono); font-size: 20px; font-weight: 700; border: 1px solid var(--line); border-radius: 10px; padding: 8px; background: var(--surface); color: var(--ink); }
+
+        @media (prefers-reduced-motion: reduce) {
+          .ruler-fill { transition: none; }
+          .sheet, .modal, .toast { animation: none; }
+        }
+      `}</style>
+
+      <div className="shell">
+        <div className="topbar">
+          <div className="brand">
+            <h1>ものさし</h1>
+            <p>今日の食事を、大雑把に測る。</p>
+          </div>
+          <div className="top-actions">
+            {yesterdayEntries.length > 0 && (
+              <button
+                className="icon-btn"
+                onClick={() => setCopyModalOpen(true)}
+                aria-label="昨日の記録をコピー"
+                title="昨日の記録をコピー"
+              >
+                📋
+              </button>
+            )}
+            <button
+              className="icon-btn"
+              onClick={() => {
+                setGoalDraft(String(goal));
+                setSettingsOpen(true);
+              }}
+              aria-label="目標カロリーの設定"
+            >
+              ⚙️
+            </button>
+          </div>
+        </div>
+
+        <div className="date-nav">
+          <button onClick={() => setViewDate((d) => addDays(d, -1))} aria-label="前の日" style={{fontSize: 20}}>
+            ‹
+          </button>
+          <button className="date-label-btn" onClick={() => setViewDate(today)} title="今日に戻る">
+            📅 {dateLabel(viewDate, todayKey)}
+          </button>
+          <button onClick={() => setViewDate((d) => addDays(d, 1))} disabled={isFuture || isToday} aria-label="次の日" style={{fontSize: 20}}>
+            ›
+          </button>
+        </div>
+
+        <div className="gauge-card">
+          <div className="gauge-top">
+            <div>
+              <span className="gauge-total">{total.toLocaleString()}</span>
+              <span className="gauge-goal"> / {goal.toLocaleString()} kcal</span>
+            </div>
+            <span className={`status-pill ${status.cls}`}>{status.label}</span>
+          </div>
+
+          <div className="ruler">
+            <div className="ruler-track">
+              <div className={`ruler-fill ${status.cls}`} style={{ width: `${fillPct}%` }} />
+            </div>
+            <div className="ruler-ticks">
+              {minorTicks.map((p) => (
+                <div key={p} className="tick" style={{ left: `${p}%`, height: p % 25 === 0 ? 18 : 9 + ((p / 5) % 3) * 2, top: p % 25 === 0 ? 0 : 4 }} />
+              ))}
+              <div className="goal-marker" style={{ left: `${goalPct}%` }} />
+            </div>
+          </div>
+          <div className="scale-labels">
+            {majorTicks.map((f) => (
+              <span key={f}>{Math.round(scaleMax * f).toLocaleString()}</span>
+            ))}
+          </div>
+        </div>
+
+        {yesterdayEntries.length > 0 && isToday && sortedEntries.length < 3 && (
+          <div className="copy-banner" onClick={() => setCopyModalOpen(true)}>
+            <div className="copy-banner-info">
+              <span className="copy-banner-icon">📋</span>
+              <div>
+                <div className="copy-banner-title">昨日の食事（{yesterdayEntries.length}件）をコピー</div>
+                <div className="copy-banner-sub">いつも通りのメニューをワンタップで追加</div>
+              </div>
+            </div>
+            <button className="copy-btn-pill">選ぶ</button>
+          </div>
+        )}
+
+        {mealsLoading ? (
+          <div className="empty-state">読み込み中…</div>
+        ) : sortedEntries.length === 0 ? (
+          <div className="empty-state">
+            この日はまだ記録がありません。<br />右下の＋ボタンからサッと記録しましょう。
+          </div>
+        ) : (
+          <div className="entry-list">
+            {sortedEntries.map((e) => (
+              <div className="entry" key={e.id}>
+                <div className="entry-icon">{e.icon}</div>
+                <div className="entry-mid">
+                  <div className="entry-name">{e.name}</div>
+                  <div className="entry-meta">
+                    {e.time}
+                    {e.size ? ` ・ ${SIZE_LABEL[e.size]}` : ""}
+                    {e.amount ? `（${e.amount}${e.unit}）` : ""}
+                  </div>
+                </div>
+                <div className="entry-kcal">{e.kcal} kcal</div>
+                <button className="entry-del" onClick={() => deleteEntry(e.id)} aria-label="この記録を削除">
+                  🗑
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <button className="fab" onClick={() => setSheetOpen(true)} aria-label="食事を記録する">
+        ＋
+      </button>
+
+      {toast && <div className="toast">{toast}</div>}
+
+      {copyModalOpen && (
+        <div className="backdrop center" onClick={() => setCopyModalOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-head">
+              <h2>昨日の食事をコピー</h2>
+              <button className="icon-btn" onClick={() => setCopyModalOpen(false)} aria-label="閉じる">×</button>
+            </div>
+            <p style={{ fontSize: "12.5px", color: "var(--ink-soft)", margin: "0 0 10px" }}>
+              コピーしたいメニューを選択してください。
+            </p>
+            <div className="copy-list">
+              {yesterdayEntries.map((e) => {
+                const isSelected = selectedCopyIds.includes(e.id);
+                return (
+                  <div
+                    key={e.id}
+                    className={`copy-item ${isSelected ? "selected" : ""}`}
+                    onClick={() => toggleCopySelect(e.id)}
+                  >
+                    <div className="checkbox">
+                      {isSelected && "✓"}
+                    </div>
+                    <span style={{ fontSize: "18px" }}>{e.icon}</span>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: "13.5px", fontWeight: 600 }}>{e.name}</div>
+                      <div style={{ fontSize: "11px", color: "var(--ink-soft)" }}>
+                        {e.size ? SIZE_LABEL[e.size] : ""}
+                        {e.amount ? `（${e.amount}${e.unit}）` : ""}
+                      </div>
+                    </div>
+                    <div style={{ fontFamily: "var(--font-mono)", fontSize: "13px", fontWeight: 700 }}>
+                      {e.kcal} kcal
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <button
+              className="primary-btn"
+              disabled={selectedCopyIds.length === 0}
+              onClick={executeCopyYesterday}
+            >
+              {selectedCopyIds.length === yesterdayEntries.length
+                ? "すべてコピーして追加"
+                : `${selectedCopyIds.length}件をコピーして追加`}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {sheetOpen && (
+        <div className="backdrop" onClick={closeSheet}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()}>
+            {addStep === "categories" && (
+              <>
+                <div className="sheet-head">
+                  <h2>何を食べた？</h2>
+                  <button className="icon-btn" onClick={closeSheet} aria-label="閉じる">×</button>
+                </div>
+                <div className="cat-grid">
+                  {CATEGORIES.map((c) => (
+                    <button
+                      key={c.id}
+                      className="cat-btn"
+                      onClick={() => {
+                        setSelectedCat(c);
+                        setAddStep(c.type === "drink" ? "drinklist" : "size");
+                      }}
+                    >
+                      <span className="em">{c.icon}</span>
+                      <span className="lb">{c.label}</span>
+                    </button>
+                  ))}
+                  <button className="cat-btn other" onClick={() => setAddStep("other")}>
+                    <span className="lb">🍽️ その他（自由入力）</span>
+                  </button>
+                </div>
+              </>
+            )}
+
+            {addStep === "size" && selectedCat && (
+              <>
+                <div className="sheet-head">
+                  <button className="back-link" onClick={() => setAddStep("categories")}>‹ もどる</button>
+                  <button className="icon-btn" onClick={closeSheet} aria-label="閉じる">×</button>
+                </div>
+                <div className="cat-context"><span className="em">{selectedCat.icon}</span>{selectedCat.label} ― 量はどれくらい？</div>
+                <div className="size-row">
+                  {SIZES.map((s) => (
+                    <button key={s} className="size-btn" onClick={() => addCategoryEntry(selectedCat, s)}>
+                      <span className="sl">{SIZE_LABEL[s]}（目安{selectedCat.amount[s]}{selectedCat.unit}）</span>
+                      <span className="sk">約 {selectedCat.kcal[s]} kcal</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {addStep === "drinklist" && selectedCat && (
+              <>
+                <div className="sheet-head">
+                  <button className="back-link" onClick={() => setAddStep("categories")}>‹ もどる</button>
+                  <button className="icon-btn" onClick={closeSheet} aria-label="閉じる">×</button>
+                </div>
+                <div className="cat-context"><span className="em">{selectedCat.icon}</span>何を飲んだ？</div>
+                <div className="size-row">
+                  {DRINKS.map((d) => (
+                    <button key={d.id} className="size-btn" onClick={() => addDrinkEntry(d)}>
+                      <span className="sl"><span style={{ marginRight: 8 }}>{d.icon}</span>{d.label}</span>
+                      <span className="sk">{d.kcal > 0 ? `約 ${d.kcal} kcal` : "0 kcal"}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {addStep === "other" && (
+              <>
+                <div className="sheet-head">
+                  <button className="back-link" onClick={() => setAddStep("categories")}>‹ もどる</button>
+                  <button className="icon-btn" onClick={closeSheet} aria-label="閉じる">×</button>
+                </div>
+                <div className="field-label">よく使うアイテム</div>
+                <div className="quick-row">
+                  {QUICK_ADDS.map((item) => (
+                    <button key={item.id} className="quick-pill" onClick={() => addQuickEntry(item)}>
+                      <span className="em">{item.icon}</span>
+                      {item.label}
+                      <span className="kc">{item.kcal}kcal</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="divider">─ もしくは自由入力 ─</div>
+                <div className="field-label">食べたもの（任意）</div>
+                <input
+                  className="text-input"
+                  placeholder="例：おにぎり、晩酌のつまみなど"
+                  value={otherName}
+                  onChange={(e) => setOtherName(e.target.value)}
+                />
+                <div className="field-label">だいたい何kcal？</div>
+                <div className="chip-grid">
+                  {OTHER_CHIPS.map((k) => (
+                    <button key={k} className={`chip ${otherKcal === k ? "active" : ""}`} onClick={() => setOtherKcal(k)}>
+                      {k}
+                    </button>
+                  ))}
+                </div>
+                <div className="custom-kcal-input">
+                  <span style={{ fontSize: "12px", color: "var(--ink-soft)" }}>直接指定:</span>
+                  <input
+                    type="number"
+                    placeholder="例: 250"
+                    value={otherKcal || ""}
+                    onChange={(e) => setOtherKcal(e.target.value ? Number(e.target.value) : null)}
+                  />
+                  <span style={{ fontSize: "12px", color: "var(--ink-soft)" }}>kcal</span>
+                </div>
+                <button className="primary-btn" disabled={!otherKcal} onClick={addOtherEntry}>
+                  記録する
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {settingsOpen && (
+        <div className="backdrop center" onClick={() => setSettingsOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-head">
+              <h2>1日の目標カロリー</h2>
+              <button className="icon-btn" onClick={() => setSettingsOpen(false)} aria-label="閉じる">×</button>
+            </div>
+            <div className="goal-editor">
+              <button onClick={() => setGoalDraft((v) => String(Math.max(200, (parseInt(v, 10) || 0) - 100)))}>−</button>
+              <input
+                value={goalDraft}
+                onChange={(e) => setGoalDraft(e.target.value.replace(/[^0-9]/g, ""))}
+                inputMode="numeric"
+              />
+              <button onClick={() => setGoalDraft((v) => String((parseInt(v, 10) || 0) + 100))}>＋</button>
+            </div>
+            <button className="primary-btn" onClick={saveGoal}>保存する</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function App() {
+  if (!SHEET_API_URL || SHEET_API_URL.indexOf("http") !== 0) {
+    return <SetupNotice />;
+  }
+  return <MealTracker />;
+}
+
+try {
+  const root = ReactDOM.createRoot(document.getElementById("root"));
+  root.render(<App />);
+} catch (e) {
+  const box = document.getElementById("error-box");
+  box.style.display = "block";
+  box.textContent = "描画エラー:\n" + e.message;
+}
+</script>
+</body>
+</html>
