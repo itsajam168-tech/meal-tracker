@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="ものさし" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8D%9A%3C/text%3E%3C/svg%3E" />
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%23F3F1E6'/%3E%3Ctext x='50' y='68' font-size='60' text-anchor='middle'%3E%F0%9F%8D%9A%3C/text%3E%3C/svg%3E" />
+<title>ものさし</title>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+  html, body { margin: 0; padding: 0; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback } = React;
+
+const SHEET_API_URL = "https://script.google.com/macros/s/AKfycbxPjt-lxSkVCB1EywJqDTpohM48RsshFVcZbQ-G41ACP-PBkvb4roAZltUuMSTe3fMq3w/exec";
+
+const storage = {
+  get: async (key) => {
+    try {
+      const res = await fetch(`${SHEET_API_URL}?key=${encodeURIComponent(key)}`);
+      const data = await res.json();
+      return data;
+    } catch (e) {
+      console.error("読み込みエラー:", e);
+      return null;
+    }
+  },
+  set: async (key, value) => {
+    try {
+      const res = await fetch(SHEET_API_URL, {
+        method: "POST",
+        body: JSON.stringify({ key, value }),
+      });
+      return await res.json();
+    } catch (e) {
+      console.error("保存エラー:", e);
+      return null;
+    }
+  },
+};
+
+const CATEGORIES = [
+  { id: "rice", label: "白米・ご飯", icon: "🍚", unit: "g", kcal: { S: 170, M: 250, L: 420 }, amount: { S: 100, M: 150, L: 250 } },
+  { id: "ricebowl", label: "丼・カレー", icon: "🍛", unit: "g", kcal: { S: 450, M: 650, L: 900 }, amount: { S: 300, M: 400, L: 550 } },
+  { id: "bread", label: "パン", icon: "🍞", unit: "g", kcal: { S: 150, M: 300, L: 450 }, amount: { S: 60, M: 120, L: 180 } },
+  { id: "noodle", label: "麺類", icon: "🍜", unit: "g", kcal: { S: 350, M: 550, L: 800 }, amount: { S: 200, M: 300, L: 450 } },
+  { id: "meat", label: "肉料理", icon: "🍖", unit: "g", kcal: { S: 250, M: 450, L: 650 }, amount: { S: 80, M: 150, L: 220 } },
+  { id: "fish", label: "魚料理", icon: "🐟", unit: "g", kcal: { S: 200, M: 350, L: 500 }, amount: { S: 80, M: 120, L: 180 } },
+  { id: "salad", label: "野菜・サラダ", icon: "🥗", unit: "g", kcal: { S: 50, M: 100, L: 200 }, amount: { S: 80, M: 150, L: 300 } },
+  { id: "fried", label: "揚げ物", icon: "🍤", unit: "g", kcal: { S: 300, M: 450, L: 650 }, amount: { S: 80, M: 130, L: 200 } },
+  { id: "soup", label: "汁物・スープ", icon: "🍲", unit: "ml", kcal: { S: 80, M: 150, L: 250 }, amount: { S: 150, M: 250, L: 400 } },
+  { id: "sweet", label: "甘いもの", icon: "🍰", unit: "g", kcal: { S: 150, M: 300, L: 450 }, amount: { S: 50, M: 100, L: 150 } },
+  { id: "alcohol", label: "お酒", icon: "🍺", unit: "ml", kcal: { S: 150, M: 250, L: 400 }, amount: { S: 200, M: 350, L: 500 } },
+  { id: "fruit", label: "フルーツ", icon: "🍎", unit: "g", kcal: { S: 60, M: 100, L: 150 }, amount: { S: 100, M: 150, L: 250 } },
+  { id: "dairy", label: "乳製品", icon: "🥛", unit: "ml", kcal: { S: 80, M: 150, L: 250 }, amount: { S: 100, M: 180, L: 250 } },
+  { id: "drink", label: "飲み物", icon: "🥤", type: "drink" },
+];
+
+const DRINKS = [
+  { id: "water", label: "水・お茶（無糖）", icon: "🍵", kcal: 0 },
+  { id: "black-coffee", label: "ブラックコーヒー", icon: "☕", kcal: 5 },
+  { id: "cafe-au-lait", label: "カフェオレ・ミルク入り", icon: "☕", kcal: 80 },
+  { id: "can-coffee", label: "加糖・缶コーヒー", icon: "🥤", kcal: 90 },
+  { id: "juice", label: "ジュース・果汁", icon: "🧃", kcal: 120 },
+  { id: "soda", label: "炭酸ジュース", icon: "🥤", kcal: 150 },
+  { id: "protein", label: "プロテイン", icon: "🥛", kcal: 120 },
+];
+
+const SIZES = ["S", "M", "L"];
+const SIZE_LABEL = { S: "少なめ", M: "ふつう", L: "多め" };
+const OTHER_CHIPS = [100, 200, 300, 400, 500, 600, 700, 800];
+
+const QUICK_ADDS = [
+  { id: "coffee-black", label: "無糖コーヒー", icon: "☕", kcal: 5 },
+  { id: "miso-soup", label: "味噌汁", icon: "🥢", kcal: 40 },
+  { id: "natto", label: "納豆", icon: "🫘", kcal: 100 },
+  { id: "egg", label: "生卵", icon: "🥚", kcal: 90 },
+  { id: "protein", label: "プロテイン", icon: "🥛", kcal: 120 },
+];
+
+function pad(n) {
+  return String(n).padStart(2, "0");
+}
+function dateKey(d) {
+  return `${d.getFullYear()}-${pad(d.getMonth() +
